@@ -96,7 +96,7 @@ export default function HistoricoPage() {
 
   const anos = [...new Set(oficios.map((o) => o.ano))].sort((a, b) => b - a);
   const filtrados = oficios.filter((o) => {
-    const matchBusca = !busca || o.numero.toLowerCase().includes(busca.toLowerCase()) || o.assunto.toLowerCase().includes(busca.toLowerCase()) || o.destinatario?.nome.toLowerCase().includes(busca.toLowerCase());
+    const matchBusca = !busca || (o.numero ?? "").toLowerCase().includes(busca.toLowerCase()) || o.assunto.toLowerCase().includes(busca.toLowerCase()) || o.destinatario?.nome.toLowerCase().includes(busca.toLowerCase());
     const matchAno = !filtroAno || o.ano === Number(filtroAno);
     const matchStatus = !filtroStatus || o.status === filtroStatus;
     return matchBusca && matchAno && matchStatus;
