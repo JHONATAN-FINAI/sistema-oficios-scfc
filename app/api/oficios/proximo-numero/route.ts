@@ -16,7 +16,7 @@ const existentes = await db
     .where(eq(oficios.ano, ano));
 
   // Extrai o maior número sequencial existente e soma 1
-  let maiorSequencia = 65; // Inicia a partir do 65 (último do sistema anterior)
+  let maiorSequencia = ano === 2026 ? 405 : 0; // 2026: último ofício emitido fora do sistema foi o 405 (próximo = 406)
   existentes.forEach(({ numero }) => {
     const match = (numero ?? "").match(/^(\d+)\//);
     if (match) {
