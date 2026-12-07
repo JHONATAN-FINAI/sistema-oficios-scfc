@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type KeyboardEvent as TeclaEvent } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
@@ -13,6 +13,115 @@ const M_RIGHT = 76;
 const M_TOP = 76;
 const M_BOTTOM = 76;
 const PAGE_W = 794;
+
+// <TABELAS>
+const ESTILO_CELULA = "border:1px solid #000;padding:4px 8px;vertical-align:top;";
+
+function montarTabelaHtml(linhas: number, colunas: number, cabecalho: boolean) {
+  const largura = (100 / colunas).toFixed(2);
+  let html = '<table data-novo="1" style="width:100%;border-collapse:collapse;table-layout:fixed;margin:12px 0;font-size:11pt;"><tbody>';
+  for (let r = 0; r < linhas; r++) {
+    html += "<tr>";
+    for (let c = 0; c < colunas; c++) {
+      const th = cabecalho && r === 0;
+      const tag = th ? "th" : "td";
+      const extra = th ? "background:#e8e8e8;font-weight:bold;text-align:center;" : "";
+      html += `<${tag} style="${ESTILO_CELULA}width:${largura}%;${extra}"><br></${tag}>`;
+    }
+    html += "</tr>";
+  }
+  return html + "</tbody></table><p><br></p>";
+}
+
+function celulaAtual(editor: HTMLElement): HTMLTableCellElement | null {
+  const sel = window.getSelection();
+  if (!sel || sel.rangeCount === 0 || !sel.anchorNode || !editor.contains(sel.anchorNode)) return null;
+  const no = sel.anchorNode;
+  const el = no.nodeType === 1 ? (no as Element) : no.parentElement;
+  return (el?.closest("td,th") as HTMLTableCellElement | null) ?? null;
+}
+
+function focarCelula(alvo: HTMLElement) {
+  const r = document.createRange();
+  r.selectNodeContents(alvo);
+  r.collapse(true);
+  const sel = window.getSelection();
+  sel?.removeAllRanges();
+  sel?.addRange(r);
+}
+
+function tabelaTemMescla(t: HTMLTableElement) {
+  return !!t.querySelector("[colspan],[rowspan]");
+}
+
+function igualarLarguras(t: HTMLTableElement) {
+  const n = t.rows[0]?.cells.length || 1;
+  Array.from(t.rows).forEach((row) =>
+    Array.from(row.cells).forEach((c) => { if (c.colSpan === 1) c.style.width = `${(100 / n).toFixed(2)}%`; })
+  );
+}
+
+function excluirTabela(cel: HTMLTableCellElement): HTMLElement | null {
+  const t = cel.closest("table");
+  if (!t) return null;
+  const alvo = (t.nextElementSibling || t.previousElementSibling) as HTMLElement | null;
+  t.remove();
+  return alvo;
+}
+
+function adicionarLinha(cel: HTMLTableCellElement, depois: boolean): HTMLElement | null {
+  const tr = cel.parentElement as HTMLTableRowElement | null;
+  if (!tr || !tr.parentNode) return null;
+  const nova = tr.cloneNode(false) as HTMLTableRowElement;
+  Array.from(tr.cells).forEach((c) => {
+    const nc = document.createElement("td");
+    nc.setAttribute("style", ESTILO_CELULA + (c.style.width ? `width:${c.style.width};` : ""));
+    if (c.colSpan > 1) nc.colSpan = c.colSpan;
+    nc.innerHTML = "<br>";
+    nova.appendChild(nc);
+  });
+  tr.parentNode.insertBefore(nova, depois ? tr.nextSibling : tr);
+  return nova.cells[0] ?? null;
+}
+
+function removerLinha(cel: HTMLTableCellElement): HTMLElement | null {
+  const tr = cel.parentElement as HTMLTableRowElement | null;
+  if (!tr) return null;
+  const vizinha = (tr.nextElementSibling || tr.previousElementSibling) as HTMLTableRowElement | null;
+  if (!vizinha) return excluirTabela(cel);
+  const idx = cel.cellIndex;
+  tr.remove();
+  return vizinha.cells[Math.min(idx, vizinha.cells.length - 1)] ?? null;
+}
+
+function adicionarColuna(cel: HTMLTableCellElement, depois: boolean): HTMLElement | null {
+  const tabela = cel.closest("table") as HTMLTableElement | null;
+  if (!tabela || tabelaTemMescla(tabela)) return null;
+  const idx = cel.cellIndex;
+  let foco: HTMLElement | null = null;
+  Array.from(tabela.rows).forEach((row) => {
+    const ref = row.cells[idx];
+    if (!ref) return;
+    const nc = ref.cloneNode(false) as HTMLTableCellElement;
+    nc.innerHTML = "<br>";
+    row.insertBefore(nc, depois ? ref.nextSibling : ref);
+    if (row === cel.parentElement) foco = nc;
+  });
+  igualarLarguras(tabela);
+  return foco;
+}
+
+function removerColuna(cel: HTMLTableCellElement): HTMLElement | null {
+  const tabela = cel.closest("table") as HTMLTableElement | null;
+  const linha = cel.parentElement as HTMLTableRowElement | null;
+  if (!tabela || !linha || tabelaTemMescla(tabela)) return null;
+  if ((tabela.rows[0]?.cells.length ?? 0) <= 1) return excluirTabela(cel);
+  const idx = cel.cellIndex;
+  Array.from(tabela.rows).forEach((row) => row.cells[idx]?.remove());
+  igualarLarguras(tabela);
+  return linha.cells[Math.min(idx, linha.cells.length - 1)] ?? null;
+}
+// </TABELAS>
 
 interface Template { id: number; nome: string; conteudo: string; usaClassificacao: boolean; }
 interface Destinatario { id: number; codigo: string; nome: string; endereco: string | null; cidade: string | null; responsavel: string | null; cargo: string | null; }
@@ -159,6 +268,27 @@ export default function EditorPage() {
   const [conteudoInicial, setConteudoInicial] = useState("");
 
   const editorRef = useRef<HTMLDivElement>(null);
+  const selecaoSalva = useRef<Range | null>(null);
+  const [painelTabela, setPainelTabela] = useState(false);
+  const [tabLinhas, setTabLinhas] = useState("3");
+  const [tabColunas, setTabColunas] = useState("3");
+  const [tabCabecalho, setTabCabecalho] = useState(true);
+  const [infoTabela, setInfoTabela] = useState({ ativa: false, mescla: false });
+
+  // Guarda a posição do cursor no editor e detecta quando ele está dentro de uma tabela.
+  useEffect(() => {
+    function aoMudarSelecao() {
+      const ed = editorRef.current;
+      const sel = window.getSelection();
+      if (!ed || !sel || sel.rangeCount === 0 || !sel.anchorNode || !ed.contains(sel.anchorNode)) return;
+      selecaoSalva.current = sel.getRangeAt(0).cloneRange();
+      const cel = celulaAtual(ed);
+      const t = cel?.closest("table") as HTMLTableElement | null;
+      setInfoTabela({ ativa: !!cel, mescla: t ? tabelaTemMescla(t) : false });
+    }
+    document.addEventListener("selectionchange", aoMudarSelecao);
+    return () => document.removeEventListener("selectionchange", aoMudarSelecao);
+  }, []);
 
   useEffect(() => {
     if (status === "unauthenticated") router.push("/login");
@@ -239,6 +369,66 @@ export default function EditorPage() {
       else setClassificacao(await res.json());
     } catch { setErroClassificacao("Erro ao buscar."); }
     finally { setBuscandoClassificacao(false); }
+  }
+
+  function inserirTabela() {
+    const ed = editorRef.current;
+    if (!ed) return;
+    const linhas = Math.min(Math.max(parseInt(tabLinhas) || 1, 1), 50);
+    const colunas = Math.min(Math.max(parseInt(tabColunas) || 1, 1), 8);
+    ed.focus();
+    const sel = window.getSelection();
+    const salva = selecaoSalva.current;
+    if (salva && ed.contains(salva.startContainer)) {
+      sel?.removeAllRanges();
+      sel?.addRange(salva);
+    } else {
+      const r = document.createRange();
+      r.selectNodeContents(ed);
+      r.collapse(false);
+      sel?.removeAllRanges();
+      sel?.addRange(r);
+    }
+    document.execCommand("insertHTML", false, montarTabelaHtml(linhas, colunas, tabCabecalho));
+    const nova = ed.querySelector("table[data-novo]");
+    if (nova) {
+      nova.removeAttribute("data-novo");
+      const primeira = nova.querySelector("td,th") as HTMLElement | null;
+      if (primeira) focarCelula(primeira);
+    }
+    setPainelTabela(false);
+  }
+
+  function opTabela(op: (cel: HTMLTableCellElement) => HTMLElement | null) {
+    const ed = editorRef.current;
+    if (!ed) return;
+    ed.focus();
+    let cel = celulaAtual(ed);
+    if (!cel && selecaoSalva.current && ed.contains(selecaoSalva.current.startContainer)) {
+      const sel = window.getSelection();
+      sel?.removeAllRanges();
+      sel?.addRange(selecaoSalva.current);
+      cel = celulaAtual(ed);
+    }
+    if (!cel) return;
+    const alvo = op(cel);
+    if (alvo) focarCelula(alvo);
+  }
+
+  // Tab / Shift+Tab navegam entre as células; Tab na última célula cria uma nova linha.
+  function aoTeclarNoEditor(e: TeclaEvent<HTMLDivElement>) {
+    if (e.key !== "Tab") return;
+    const ed = editorRef.current;
+    if (!ed) return;
+    const cel = celulaAtual(ed);
+    if (!cel) return;
+    e.preventDefault();
+    const celulas = Array.from((cel.closest("table") as HTMLTableElement).querySelectorAll("td,th")) as HTMLTableCellElement[];
+    const i = celulas.indexOf(cel);
+    if (e.shiftKey) { if (i > 0) focarCelula(celulas[i - 1]); return; }
+    if (i < celulas.length - 1) { focarCelula(celulas[i + 1]); return; }
+    const nova = adicionarLinha(cel, true);
+    if (nova) focarCelula(nova);
   }
 
   function inserirQuadro() {
@@ -335,7 +525,8 @@ export default function EditorPage() {
         #editor-conteudo { outline: none; }
         #editor-conteudo p { margin: 0 0 8px 0; }
         #editor-conteudo table { border-collapse: collapse; width: 100%; }
-        #editor-conteudo td { border: 1px solid #000; padding: 3px 8px; }
+        #editor-conteudo td, #editor-conteudo th { border: 1px solid #000; padding: 3px 8px; }
+        #editor-conteudo td p, #editor-conteudo th p { margin: 0; }
       `}</style>
 
       <Navbar />
@@ -363,6 +554,45 @@ export default function EditorPage() {
           <option value="5">18</option>
           <option value="6">24</option>
         </select>
+        <div style={{ width: "1px", height: "20px", background: "#DDE3EC", margin: "0 2px" }} />
+        <div style={{ position: "relative" }}>
+          <button
+            title="Inserir tabela"
+            onMouseDown={(e) => { e.preventDefault(); setPainelTabela((v) => !v); }}
+            style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444", fontWeight: 700 }}
+          >▦ Tabela</button>
+          {painelTabela && (
+            <div style={{ position: "absolute", top: "32px", left: 0, zIndex: 300, background: "#fff", border: "1px solid #DDE3EC", borderRadius: "8px", padding: "12px", boxShadow: "0 4px 16px rgba(0,0,0,0.15)", width: "210px", fontFamily: "Arial, sans-serif" }}>
+              <div style={{ display: "flex", gap: "8px", marginBottom: "8px" }}>
+                <label style={{ flex: 1, fontSize: "11px", color: "#555", fontWeight: 600 }}>Linhas
+                  <input type="number" min={1} max={50} value={tabLinhas} onChange={(e) => setTabLinhas(e.target.value)} style={{ width: "100%", border: "1.5px solid #DDE3EC", borderRadius: "6px", padding: "5px 6px", fontSize: "12px", marginTop: "3px" }} />
+                </label>
+                <label style={{ flex: 1, fontSize: "11px", color: "#555", fontWeight: 600 }}>Colunas
+                  <input type="number" min={1} max={8} value={tabColunas} onChange={(e) => setTabColunas(e.target.value)} style={{ width: "100%", border: "1.5px solid #DDE3EC", borderRadius: "6px", padding: "5px 6px", fontSize: "12px", marginTop: "3px" }} />
+                </label>
+              </div>
+              <label style={{ display: "flex", alignItems: "center", gap: "6px", fontSize: "11px", color: "#555", marginBottom: "10px" }}>
+                <input type="checkbox" checked={tabCabecalho} onChange={(e) => setTabCabecalho(e.target.checked)} />
+                Primeira linha como cabeçalho
+              </label>
+              <div style={{ display: "flex", gap: "6px" }}>
+                <button onClick={inserirTabela} style={{ flex: 1, background: "#1565C0", color: "#fff", border: "none", borderRadius: "6px", padding: "6px", fontSize: "12px", fontWeight: 700, cursor: "pointer" }}>Inserir</button>
+                <button onClick={() => setPainelTabela(false)} style={{ background: "#F5F7FA", color: "#444", border: "1px solid #DDE3EC", borderRadius: "6px", padding: "6px 10px", fontSize: "12px", cursor: "pointer" }}>Cancelar</button>
+              </div>
+            </div>
+          )}
+        </div>
+        {infoTabela.ativa && (
+          <>
+            <button title="Inserir linha acima" onMouseDown={(e) => { e.preventDefault(); opTabela((c) => adicionarLinha(c, false)); }} style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444" }}>+ Linha ↑</button>
+            <button title="Inserir linha abaixo" onMouseDown={(e) => { e.preventDefault(); opTabela((c) => adicionarLinha(c, true)); }} style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444" }}>+ Linha ↓</button>
+            <button title={infoTabela.mescla ? "Indisponível em tabelas com células mescladas" : "Inserir coluna à esquerda"} disabled={infoTabela.mescla} onMouseDown={(e) => { e.preventDefault(); opTabela((c) => adicionarColuna(c, false)); }} style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444", opacity: infoTabela.mescla ? 0.4 : 1 }}>+ Coluna ←</button>
+            <button title={infoTabela.mescla ? "Indisponível em tabelas com células mescladas" : "Inserir coluna à direita"} disabled={infoTabela.mescla} onMouseDown={(e) => { e.preventDefault(); opTabela((c) => adicionarColuna(c, true)); }} style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444", opacity: infoTabela.mescla ? 0.4 : 1 }}>+ Coluna →</button>
+            <button title="Excluir a linha atual" onMouseDown={(e) => { e.preventDefault(); opTabela(removerLinha); }} style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444" }}>− Linha</button>
+            <button title={infoTabela.mescla ? "Indisponível em tabelas com células mescladas" : "Excluir a coluna atual"} disabled={infoTabela.mescla} onMouseDown={(e) => { e.preventDefault(); opTabela(removerColuna); }} style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444", opacity: infoTabela.mescla ? 0.4 : 1 }}>− Coluna</button>
+            <button title="Excluir a tabela inteira" onMouseDown={(e) => { e.preventDefault(); if (window.confirm("Excluir a tabela inteira?")) opTabela(excluirTabela); }} style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#C62828", borderColor: "#F5C6C6" }}>Excluir tabela</button>
+          </>
+        )}
         <div style={{ flex: 1 }} />
         <button onClick={salvarRascunho} disabled={salvando} style={{ background: "#F5F7FA", color: "#444", border: "1px solid #DDE3EC", borderRadius: "6px", padding: "5px 14px", fontSize: "12px", cursor: "pointer" }}>{salvando ? "Salvando..." : "Salvar Rascunho"}</button>
         <button onClick={gerarPdf} disabled={gerando || salvando} style={{ background: "linear-gradient(135deg, #0D3B7A, #1565C0)", color: "#fff", border: "none", borderRadius: "6px", padding: "5px 14px", fontSize: "12px", fontWeight: "700", cursor: "pointer" }}>{gerando ? "Gerando PDF..." : "Baixar PDF"}</button>
@@ -459,6 +689,7 @@ export default function EditorPage() {
               ref={editorRef}
               contentEditable
               suppressContentEditableWarning
+              onKeyDown={aoTeclarNoEditor}
               style={{
                 padding: `0 ${M_RIGHT}px ${M_BOTTOM}px ${M_LEFT}px`,
                 fontFamily: "Arial, sans-serif",
