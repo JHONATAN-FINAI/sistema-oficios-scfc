@@ -50,7 +50,7 @@ const existentes = await db
   // Extrai o maior número sequencial existente e soma 1
   let maiorSequencia = 65; // Inicia a partir do 65 (último do sistema anterior)
   existentes.forEach(({ numero }) => {
-    const match = numero.match(/^(\d+)\//);
+    const match = (numero ?? "").match(/^(\d+)\//);
     if (match) {
       const seq = parseInt(match[1]);
       if (seq > maiorSequencia) maiorSequencia = seq;
