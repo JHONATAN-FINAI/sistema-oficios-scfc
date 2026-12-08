@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, type KeyboardEvent as TeclaEvent } from "react";
+import { useState, useEffect, useRef, type KeyboardEvent as TeclaEvent, type ClipboardEvent as ColarEvent } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Navbar from "@/components/Navbar";
@@ -122,6 +122,108 @@ function removerColuna(cel: HTMLTableCellElement): HTMLElement | null {
   return linha.cells[Math.min(idx, linha.cells.length - 1)] ?? null;
 }
 // </TABELAS>
+
+// <LIMPEZA>
+// Remove fontes, tamanhos, cores e lixo do Word, mantendo negrito, itálico, sublinhado, alinhamento, recuo e tabelas.
+const PROPS_TIPOGRAFIA = ["font-family", "font", "font-size", "line-height", "color", "letter-spacing", "word-spacing", "text-transform"];
+const PROPS_MANTIDAS_COLAR = ["text-align", "text-indent", "font-weight", "font-style", "text-decoration", "vertical-align"];
+
+function desembrulhar(el: Element) {
+  const pai = el.parentNode;
+  if (!pai) return;
+  while (el.firstChild) pai.insertBefore(el.firstChild, el);
+  pai.removeChild(el);
+}
+
+function filtrarEstilo(el: HTMLElement, modo: "colar" | "padronizar") {
+  const bruto = el.getAttribute("style");
+  if (!bruto) return;
+  const mantidas: string[] = [];
+  for (const d of bruto.split(";")) {
+    const i = d.indexOf(":");
+    if (i < 0) continue;
+    const prop = d.slice(0, i).trim().toLowerCase();
+    const val = d.slice(i + 1).trim();
+    if (!prop || prop.startsWith("mso-") || PROPS_TIPOGRAFIA.includes(prop)) continue;
+    if (modo === "colar") {
+      const ehCelula = el.tagName === "TD" || el.tagName === "TH";
+      const ok =
+        PROPS_MANTIDAS_COLAR.includes(prop) ||
+        (prop === "width" && val.endsWith("%")) ||
+        ((prop === "background" || prop === "background-color") && ehCelula && !/^(white|#fff(fff)?|transparent|window|rgb\(255, ?255, ?255\))/i.test(val));
+      if (!ok) continue;
+    }
+    mantidas.push(`${prop}:${val}`);
+  }
+  if (mantidas.length) el.setAttribute("style", mantidas.join(";"));
+  else el.removeAttribute("style");
+}
+
+function limparArvore(raiz: HTMLElement, modo: "colar" | "padronizar") {
+  const doc = raiz.ownerDocument;
+  const colar = modo === "colar";
+
+  // tabelas com borda (detectado antes de limpar os estilos)
+  const tabelasComBorda = new Set<Element>();
+  if (colar) {
+    raiz.querySelectorAll("table").forEach((t) => {
+      const attr = parseInt(t.getAttribute("border") || "0", 10) > 0;
+      const css = /border[a-z-]*:[^;"]*\bsolid\b/i;
+      const nasCelulas = Array.from(t.querySelectorAll("td,th")).some((c) => css.test(c.getAttribute("style") || ""));
+      if (attr || nasCelulas || css.test(t.getAttribute("style") || "")) tabelasComBorda.add(t);
+    });
+    raiz.querySelectorAll("style,meta,link,script,title,head,xml,colgroup").forEach((n) => n.remove());
+    const caminhada = doc.createTreeWalker(raiz, NodeFilter.SHOW_COMMENT);
+    const comentarios: Node[] = [];
+    while (caminhada.nextNode()) comentarios.push(caminhada.currentNode);
+    comentarios.forEach((c) => c.parentNode?.removeChild(c));
+    raiz.querySelectorAll("img").forEach((img) => { if ((img.getAttribute("src") || "").startsWith("file:")) img.remove(); });
+    Array.from(raiz.querySelectorAll("h1,h2,h3,h4,h5,h6")).forEach((h) => {
+      const p = doc.createElement("p");
+      p.style.fontWeight = "bold";
+      while (h.firstChild) p.appendChild(h.firstChild);
+      h.replaceWith(p);
+    });
+    Array.from(raiz.querySelectorAll("a")).forEach(desembrulhar);
+  }
+
+  Array.from(raiz.querySelectorAll("font")).forEach(desembrulhar);
+  Array.from(raiz.querySelectorAll("*")).forEach((el) => { if (el.tagName.includes(":")) desembrulhar(el); });
+
+  raiz.querySelectorAll<HTMLElement>("*").forEach((el) => {
+    if (colar) {
+      const al = el.getAttribute("align");
+      if (al && !el.style.textAlign && /^(left|right|center|justify)$/i.test(al)) el.style.textAlign = al.toLowerCase();
+    }
+    filtrarEstilo(el, modo);
+    el.removeAttribute("lang");
+    el.removeAttribute("dir");
+    if (colar) {
+      ["class", "id", "width", "height", "align", "valign", "bgcolor", "border", "cellspacing", "cellpadding", "face", "size", "color"].forEach((a) => el.removeAttribute(a));
+    } else if (/Mso/i.test(el.getAttribute("class") || "")) {
+      el.removeAttribute("class");
+    }
+  });
+
+  Array.from(raiz.querySelectorAll("span")).forEach((sp) => { if (!sp.getAttribute("style")) desembrulhar(sp); });
+
+  if (colar) {
+    raiz.querySelectorAll("table").forEach((t) => {
+      t.setAttribute("style", "width:100%;border-collapse:collapse;margin:12px 0;");
+      const comBorda = tabelasComBorda.has(t);
+      t.querySelectorAll<HTMLElement>("td,th").forEach((c) => {
+        const extra = c.getAttribute("style") || "";
+        c.setAttribute("style", (comBorda ? ESTILO_CELULA : "padding:4px 8px;vertical-align:top;") + extra);
+      });
+    });
+    const caminhada = doc.createTreeWalker(raiz, NodeFilter.SHOW_TEXT);
+    while (caminhada.nextNode()) {
+      const t = caminhada.currentNode;
+      if (t.nodeValue) t.nodeValue = t.nodeValue.replace(/\s*[\r\n]+\s*/g, " ");
+    }
+  }
+}
+// </LIMPEZA>
 
 interface Template { id: number; nome: string; conteudo: string; usaClassificacao: boolean; }
 interface Destinatario { id: number; codigo: string; nome: string; endereco: string | null; cidade: string | null; responsavel: string | null; cargo: string | null; }
@@ -371,6 +473,22 @@ export default function EditorPage() {
     finally { setBuscandoClassificacao(false); }
   }
 
+  function aoColar(e: ColarEvent<HTMLDivElement>) {
+    const html = e.clipboardData.getData("text/html");
+    if (!html) return; // texto puro: comportamento normal do navegador
+    e.preventDefault();
+    const doc = new DOMParser().parseFromString(html, "text/html");
+    limparArvore(doc.body, "colar");
+    document.execCommand("insertHTML", false, doc.body.innerHTML);
+  }
+
+  function padronizarTexto() {
+    const ed = editorRef.current;
+    if (!ed) return;
+    if (!window.confirm("Padronizar o texto em Arial 12pt?\n\nIsso remove fontes, tamanhos e cores aplicados manualmente. Negrito, itálico, sublinhado, alinhamento, recuos e tabelas são mantidos.")) return;
+    limparArvore(ed, "padronizar");
+  }
+
   function inserirTabela() {
     const ed = editorRef.current;
     if (!ed) return;
@@ -554,6 +672,11 @@ export default function EditorPage() {
           <option value="5">18</option>
           <option value="6">24</option>
         </select>
+        <button
+          title="Remove fontes, tamanhos e cores diferentes (Calibri, Times...) e padroniza o texto em Arial 12pt"
+          onMouseDown={(e) => { e.preventDefault(); padronizarTexto(); }}
+          style={{ background: "#F5F7FA", border: "1px solid #DDE3EC", borderRadius: "4px", padding: "3px 8px", fontSize: "11px", cursor: "pointer", color: "#444" }}
+        >Padronizar fonte</button>
         <div style={{ width: "1px", height: "20px", background: "#DDE3EC", margin: "0 2px" }} />
         <div style={{ position: "relative" }}>
           <button
@@ -690,6 +813,7 @@ export default function EditorPage() {
               contentEditable
               suppressContentEditableWarning
               onKeyDown={aoTeclarNoEditor}
+              onPaste={aoColar}
               style={{
                 padding: `0 ${M_RIGHT}px ${M_BOTTOM}px ${M_LEFT}px`,
                 fontFamily: "Arial, sans-serif",
