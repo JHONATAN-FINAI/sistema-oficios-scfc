@@ -45,7 +45,7 @@ function Cabecalho() {
         src={CABECALHO_URL}
         alt="Cabeçalho"
         crossOrigin="anonymous"
-        style={{ width: "100%", maxHeight: "90px", objectFit: "contain", objectPosition: "center" }}
+        style={{ width: "100%", height: "auto", display: "block" }}
       />
     </div>
   );
@@ -53,14 +53,7 @@ function Cabecalho() {
 
 function Rodape() {
   return (
-    <div style={{
-      marginTop: "40px",
-      borderTop: "1px solid #999",
-      paddingTop: "4px",
-      fontSize: "8pt",
-      color: "#555",
-      textAlign: "center",
-    }}>
+    <div className="rodape-oficio">
       Prefeitura Municipal de Rondonópolis – MT | Av. Duque de Caxias, 1000 | CEP: 78.800-000 | (66) 3411-7000
     </div>
   );
@@ -133,8 +126,16 @@ export default function PdfPage() {
   return (
     <>
       <style>{`
+        .folha { width: 100%; border-collapse: collapse; }
+        .folha > tbody > tr > td, .folha > tfoot > tr > td { padding: 0; border: 0; vertical-align: top; }
+        .espaco-rodape { height: 0; }
+        .rodape-oficio { position: absolute; left: 20mm; right: 20mm; bottom: 10mm; border-top: 1px solid #999; padding-top: 4px; font-size: 8pt; color: #555; text-align: center; background: #fff; }
         @media print {
-          @page { size: A4 portrait; margin: 15mm 20mm; }
+          @page { size: A4 portrait; margin: 15mm 20mm 10mm 20mm; }
+          .folha > tbody > tr, .folha > tbody > tr > td { page-break-inside: auto !important; break-inside: auto !important; }
+          .folha > tfoot { display: table-footer-group; }
+          .espaco-rodape { height: 18mm; }
+          .rodape-oficio { position: fixed; left: 0; right: 0; bottom: 0; }
           .no-print { display: none !important; }
           body { margin: 0; padding: 0; background: white; font-size: 12pt; }
           .pagina-oficio { width: 100% !important; padding: 0 !important; margin: 0 !important; box-shadow: none !important; border: none !important; min-height: auto !important; }
@@ -171,6 +172,7 @@ export default function PdfPage() {
 
         <div className="flex flex-col items-center py-6">
           <div className="pagina-oficio" style={{ ...estiloBase, boxShadow: "0 2px 16px rgba(0,0,0,0.12)" }}>
+            <table className="folha"><tbody><tr><td>
             <Cabecalho />
 
             <div style={{ fontWeight: "bold", marginBottom: "16px" }}>
@@ -207,6 +209,8 @@ export default function PdfPage() {
                 Protocolo: {oficio.protocolo}
               </div>
             )}
+
+            </td></tr></tbody><tfoot><tr><td><div className="espaco-rodape" /></td></tr></tfoot></table>
 
             <Rodape />
           </div>
