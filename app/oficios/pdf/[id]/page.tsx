@@ -127,12 +127,14 @@ export default function PdfPage() {
     <>
       <style>{`
         .folha { width: 100%; border-collapse: collapse; }
-        .folha > tbody > tr > td, .folha > tfoot > tr > td { padding: 0; border: 0; vertical-align: top; }
+        .folha > thead > tr > td, .folha > tbody > tr > td, .folha > tfoot > tr > td { padding: 0; border: 0; vertical-align: top; }
+        .conteudo-oficio, .conteudo-oficio * { font-family: Arial, Helvetica, sans-serif !important; }
         .espaco-rodape { height: 0; }
         .rodape-oficio { position: absolute; left: 20mm; right: 20mm; bottom: 10mm; border-top: 1px solid #999; padding-top: 4px; font-size: 8pt; color: #555; text-align: center; background: #fff; }
         @media print {
           @page { size: A4 portrait; margin: 15mm 20mm 10mm 20mm; }
           .folha > tbody > tr, .folha > tbody > tr > td { page-break-inside: auto !important; break-inside: auto !important; }
+          .folha > thead { display: table-header-group; }
           .folha > tfoot { display: table-footer-group; }
           .espaco-rodape { height: 18mm; }
           .rodape-oficio { position: fixed; left: 0; right: 0; bottom: 0; }
@@ -172,8 +174,7 @@ export default function PdfPage() {
 
         <div className="flex flex-col items-center py-6">
           <div className="pagina-oficio" style={{ ...estiloBase, boxShadow: "0 2px 16px rgba(0,0,0,0.12)" }}>
-            <table className="folha"><tbody><tr><td>
-            <Cabecalho />
+            <table className="folha"><thead><tr><td><Cabecalho /></td></tr></thead><tbody><tr><td>
 
             <div style={{ fontWeight: "bold", marginBottom: "16px" }}>
               OFÍCIO: {oficio.numero}
@@ -200,6 +201,7 @@ export default function PdfPage() {
             </div>
 
             <div
+              className="conteudo-oficio"
               style={{ textAlign: "justify" }}
               dangerouslySetInnerHTML={{ __html: conteudoLimpo }}
             />
